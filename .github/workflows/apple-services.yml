@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: Guest account checks and test APK
+name: Orbit Lab update build
 on:
   push:
     branches: [ci/apple-services-verification]
@@ -68,7 +68,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: guest-components
-      - name: Build isolated CPU test app
+      - name: Build aligned Orbit Lab update for offline signing
         run: |
           mkdir -p build
           tar -C build -xf helpers.tar
@@ -80,21 +80,50 @@ jobs:
           fi
           scripts/build.sh
           python3 scripts/prepare-test-apk.py
-          scripts/build-apk.sh
-          mkdir -p out
-          cp build/apk/idroid.apk out/OrbitDNS.apk
           bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          "$bt/apksigner" verify --verbose out/OrbitDNS.apk
-          "$bt/aapt2" dump badging out/OrbitDNS.apk > build/badging.txt
-          grep -F "package: name='dev.mwalle.orbitdns'" build/badging.txt
+          mkdir -p out
+          # The package and its data directory never change between updates.
+          # Git history is complete, so a fast-forward always advances the code.
+          code=$(git rev-list --count HEAD)
+          version=$((1000000 + code))
+          export VERSION_CODE="$version" VERSION_NAME="1.0.$code" IDROID_UNSIGNED_ONLY=1
+          scripts/build-apk.sh
+          file=OrbitLab-"$version".unsigned
+          cp build/apk/aligned.apk "out/$file"
+          "$bt/zipalign" -c 4 "out/$file"
+          "$bt/aapt2" dump badging "out/$file" > build/badging.txt
+          grep -F "package: name='dev.mwalle.orbit' versionCode='$version'" build/badging.txt
           for f in lib/arm64-v8a/libfwprep.so lib/arm64-v8a/libikernel.so assets/daemons/idroid-dns assets/daemons/idroid-installd; do
-            unzip -p out/OrbitDNS.apk "$f" > build/part
+            unzip -p "out/$file" "$f" > build/part
             test -s build/part
           done
-          (cd out && sha256sum OrbitDNS.apk | tee OrbitDNS.apk.sha256)
+          (cd out && sha256sum "$file" | tee "$file.sha256")
       - uses: actions/upload-artifact@v7
         with:
-          name: OrbitDNS-test-apk
+          name: OrbitLab-for-signing
           path: out/
           retention-days: 7
+          if-no-files-found: error
+  signer-tools:
+    # Open-source host tools only. No private keys or app data on the runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check Android signing CLI from Ubuntu
+        run: |
+          mkdir -p tools
+          sudo apt-get update -qq
+          apt-get download apksigner libapksig-java
+          for f in *.deb; do dpkg-deb -x "$f" pkgs; done
+          cp pkgs/usr/share/java/apksigner-[0-9]*.jar tools/apksigner.jar
+          cp -L pkgs/usr/share/java/apksig.jar tools/apksig.jar
+          for f in apksigner libapksig-java; do cp "pkgs/usr/share/doc/$f/copyright" "tools/$f.copyright"; done
+          cp /usr/share/common-licenses/Apache-2.0 tools/
+          java -cp 'tools/*' com.android.apksigner.ApkSignerTool version
+          (cd tools && sha256sum *.jar)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Android-signing-tools
+          path: tools/
+          retention-days: 1
           if-no-files-found: error

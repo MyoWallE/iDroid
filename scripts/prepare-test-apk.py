@@ -18,12 +18,12 @@ if 'package="dev.idroid.panel"' not in manifest.read_text():
 
 for path in [manifest, app / "jni/display.c", *app.glob("src/**/*.java"), *app.glob("res/**/*.xml")]:
     old = path.read_text()
-    text = old.replace("dev.idroid.panel", "dev.mwalle.orbitdns").replace(
-        "dev/idroid/panel", "dev/mwalle/orbitdns").replace("Java_dev_idroid_panel_", "Java_dev_mwalle_orbitdns_")
+    text = old.replace("dev.idroid.panel", "dev.mwalle.orbit").replace(
+        "dev/idroid/panel", "dev/mwalle/orbit").replace("Java_dev_idroid_panel_", "Java_dev_mwalle_orbit_")
     if path == manifest:
-        text = text.replace('android:label="iDroid"', 'android:label="Orbit DNS"')
+        text = text.replace('android:label="iDroid"', 'android:label="Orbit Lab"')
     elif path.suffix == ".xml" and "values" in path.parent.name:
-        text = text.replace("iDroid", "Orbit DNS")
+        text = text.replace("iDroid", "Orbit Lab")
     if text != old:
         path.write_text(text)
 
@@ -41,7 +41,7 @@ for kind in ("foreground", "monochrome"):
 </vector>
 """)
 (panel / "BootAnimation.java").write_text("""// SPDX-License-Identifier: GPL-3.0-or-later
-package dev.mwalle.orbitdns;
+package dev.mwalle.orbit;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;

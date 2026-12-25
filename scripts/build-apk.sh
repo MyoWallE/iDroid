@@ -186,6 +186,11 @@ fi
 mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 (cd "$O" && zip -q base.apk assets/LICENSE)
 "$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk"
+# The update workflow signs outside CI. Never generate a substitute key there.
+if [ "${IDROID_UNSIGNED_ONLY:-0}" = 1 ]; then
+  echo "build-apk.sh: aligned only, version $VERSION_NAME ($VERSION_CODE)"
+  exit 0
+fi
 # One signing key for every build, so a new build installs over the last one.
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
