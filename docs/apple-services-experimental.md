@@ -85,3 +85,33 @@ list before testing to avoid mistaking a previous device for a new one.
 A verification prompt, a network response or a local registration report
 alone cannot establish that Apple accepted a sign-in. An account listing
 also does not establish hardware attestation or access to every service.
+
+### Test record for the CPU build
+
+The [Orbit Lab build](https://github.com/MyoWallE/iDroid/actions/runs/51706579883)
+used commit `ef8a065aba069259cc4d0f58d5cd7ca50264c8ad` on
+`ci/apple-services-verification`. The APK is debug-signed for isolated testing.
+It includes DNS, installer, location, camera and audio helpers. Choose CPU
+rendering during setup. The separate Orbit Smoke build omits those helpers.
+
+- File `OrbitLab.apk` (9,675,820 bytes)
+- SHA-256 `a42a7b8800d63b562cc6d9c1cb11f3c5dcee73442025a7d4a038edca29239f6b`
+- APK Signature Scheme v2 and v3 verification passed. The signing key is
+  ephemeral. A later build can have a different signing key.
+
+The [guest check](https://github.com/MyoWallE/iDroid/actions/runs/51707385066)
+used commit `949517a315d0f001623bf12678b8e026850a5486` and the same
+`kernel/proc.cpp` and `tools/fwprep/launchd.go` as the APK build.
+On an ARM64 Linux runner the prepared iPhone image retained all 33 checked
+registrations. Two preparation passes produced matching launchd state.
+During a fresh boot without Android or bundled guest helpers, the same
+SpringBoard PID was present for 20 consecutive samples. The checker also
+observed akd, appleaccountd, adid, apsd, identityservicesd and cloudd.
+It did not observe trustd, amsaccountsd or appstored during that window.
+On-demand jobs may be idle until a client requests them.
+
+The earlier session-only check missed descendants that moved into other
+sessions. The current check walks parent links and reports counts for a fixed
+list of processes. A stable process does not establish UI responsiveness.
+Android hardware, Apple Account authentication, device trust and service
+access all remain unverified. Do not use a primary account in this debug build.
