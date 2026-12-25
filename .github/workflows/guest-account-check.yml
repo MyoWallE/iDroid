@@ -5,7 +5,7 @@ name: Inspect guest Apple Account services
 on:
   push:
     branches: [apple-services-experimental]
-    paths: ['.github/workflows/guest-account-check.yml']
+    paths: ['.github/workflows/guest-account-check.yml', 'scripts/check-guest-boot.py']
   workflow_dispatch:
 permissions:
   contents: read
