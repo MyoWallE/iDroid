@@ -79,3 +79,6 @@ jobs:
           python3 scripts/check-apple-services.py --root "$root" --group account
           python3 scripts/check-apple-services.py --root "$root" --group push
           python3 scripts/check-apple-services.py --root "$root" --group icloud
+      - name: Observe a fresh guest boot without user data or a panel listener
+        run: |
+          python3 scripts/check-guest-boot.py "$GUEST_DIR/root"

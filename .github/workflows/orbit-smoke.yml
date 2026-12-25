@@ -4,7 +4,7 @@ name: Orbit Lab CPU smoke APK
 on:
   push:
     branches: [apple-services-experimental]
-    paths: ['.github/workflows/orbit-smoke.yml', 'scripts/prepare-test-apk.py']
+    paths: ['.github/workflows/orbit-smoke.yml', 'scripts/prepare-test-apk.py', 'kernel/proc.cpp']
 permissions:
   contents: read
 concurrency:
