@@ -30,10 +30,52 @@ static int udp(void) {
   close(fd);
   return result;
 }
+// Test-only fixture, inside a throwaway guest. Only change idroid-dns's own
+// service entry. Leave its key and the IPv4 lease intact during the fault.
+#include <CoreFoundation/CoreFoundation.h>
+typedef const struct __SCDynamicStore* Store;
+extern Store create_store(CFAllocatorRef, CFStringRef, void*, void*) __asm__("_SCDynamicStoreCreate");
+extern CFPropertyListRef get_value(Store, CFStringRef) __asm__("_SCDynamicStoreCopyValue");
+extern Boolean set_values(Store, CFDictionaryRef, CFArrayRef, CFArrayRef) __asm__("_SCDynamicStoreSetMultiple");
+
+static int check_repair(void) {
+  Store store = create_store(NULL, CFSTR("dev.idroid.dns-path"), NULL, NULL);
+  if (!store) return -1;
+  CFStringRef key = CFSTR("State:/Network/Service/dev.idroid.en0/DNS");
+  CFStringRef servers = CFSTR("ServerAddresses");
+  CFDictionaryRef original = get_value(store, key);
+  if (!original || CFGetTypeID(original) != CFDictionaryGetTypeID()) return -2;
+  CFMutableDictionaryRef changed = CFDictionaryCreateMutableCopy(NULL, 0, original);
+  CFArrayRef empty = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
+  CFDictionarySetValue(changed, servers, empty);
+  CFMutableDictionaryRef values = CFDictionaryCreateMutable(NULL, 1,
+      &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  CFDictionarySetValue(values, key, changed);
+  if (!set_values(store, values, NULL, NULL)) return -3;
+  CFDictionaryRef during = get_value(store, key);
+  if (!during || !CFEqual(changed, during)) return -4;
+  CFRelease(during);
+  int recovered = 0;
+  for (int i = 0; i < 20; ++i) {
+    sleep(1);
+    CFDictionaryRef current = get_value(store, key);
+    recovered = current && CFEqual(original, current);
+    if (current) CFRelease(current);
+    if (recovered) break;
+  }
+  CFRelease(values);
+  CFRelease(empty);
+  CFRelease(changed);
+  CFRelease(original);
+  CFRelease(store);
+  return recovered;
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
   const char name[]="example.com.";
   for (int i=0; i<3; ++i) {
+    if (i == 1) printf("repair=%d\n", check_repair());
     sleep(i ? 12 : 25);
     struct ifaddrs* list=NULL;
     int up=0;

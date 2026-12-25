@@ -46,6 +46,7 @@ with (work/"boot.log").open("wb") as output:
                             cwd=work,stdout=output,stderr=output, start_new_session=True)
 seen=set()
 samples=[]
+repair = None
 try:
     for step in range(150):
         time.sleep(1)
@@ -64,6 +65,7 @@ try:
                 finally:
                     os.close(fd)
         if log.is_file():
+            repair = re.search(r"repair=(-?\d+)", log.read_text(errors="replace"))
             samples=re.findall(r"DNS sample=(\d+) en0=(\d+) libc=(\d+) err=(-?\d+) direct=(-?\d+) udp=(-?\d+)\n",
                                log.read_text(errors="replace"))
             if len(samples)>=3 and (report.stat().st_size >= 3 or step>=85):
@@ -79,6 +81,7 @@ codes=report.read_bytes()[:3]
 print("Panel en0 / DNS / HTTPS:", codes if re.fullmatch(rb"[+DTHBS?-]{0,3}",codes) else "invalid")
 for sample in samples:
     print("sample=%s en0=%s libc=%s err=%s direct=%s udp=%s" % sample)
-if codes[:2] != b"++" or len(samples)!=3 or not all(up=="1" and libc=="1" and int(direct)>0 and int(udp)>0
+print("DNS service repaired:", repair[1] if repair else "missing")
+if not repair or repair[1] != "1" or codes[:2] != b"++" or len(samples)!=3 or not all(up=="1" and libc=="1" and int(direct)>0 and int(udp)>0
                               for _,up,libc,_,direct,udp in samples):
     raise SystemExit("Guest DNS regression (three positive A lookups required)")

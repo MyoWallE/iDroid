@@ -19,10 +19,11 @@ jobs:
             export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
           fi
           scripts/build-dns.sh
-          scripts/build-installer.sh
-          cp build/guest-installer/idroid-installd build/guest-dns/
-          xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall tests/guest/dns_path.c -o build/guest-dns/dns-path
-          codesign -f -s - build/guest-dns/dns-path
+          xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc \
+            -framework Foundation guest/installer/idroid-installd.m -o build/guest-dns/idroid-installd
+          codesign -f -s - --entitlements guest/installer/entitlements.plist build/guest-dns/idroid-installd
+          xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -framework SystemConfiguration -framework CoreFoundation tests/guest/dns_path.c -o build/guest-dns/dns-path
+          codesign -f -s - --entitlements guest/dns/idroid-dns.entitlements build/guest-dns/dns-path
       - uses: actions/upload-artifact@v7
         with:
           name: dns-helpers
