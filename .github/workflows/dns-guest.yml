@@ -19,6 +19,8 @@ jobs:
             export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
           fi
           scripts/build-dns.sh
+          scripts/build-installer.sh
+          cp build/guest-installer/idroid-installd build/guest-dns/
           xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall tests/guest/dns_path.c -o build/guest-dns/dns-path
           codesign -f -s - build/guest-dns/dns-path
       - uses: actions/upload-artifact@v7
@@ -27,6 +29,7 @@ jobs:
           path: |
             build/guest-dns/idroid-dns
             build/guest-dns/dns-path
+            build/guest-dns/idroid-installd
           retention-days: 1
           if-no-files-found: error
   kernel:
@@ -93,6 +96,7 @@ jobs:
         run: |
           root="$GUEST_DIR/root"
           install -m 755 build/guest-dns/idroid-dns "$root/usr/libexec/idroid-dns"
+          install -m 755 build/guest-dns/idroid-installd "$root/usr/libexec/idroid-installd"
           install -D -m 755 build/guest-dns/dns-path "$root/usr/local/bin/dns-path"
           build/host/fwprep job -root "$root"
           python3 scripts/check-dns-guest.py
