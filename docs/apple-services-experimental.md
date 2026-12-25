@@ -31,6 +31,7 @@ prerequisites. The Python tests use synthetic data and a simulated adb command.
 python3 tests/host/test_apple_services.py -v
 python3 tests/host/test_dns_start.py -v
 python3 tests/host/test_dns_bridge.py -v
+python3 tests/host/test_dns_store.py -v
 tools/fwprep/with-apfs.sh test -run '^Test(JobRepruneOldRoot|JobMigratesAndroidAccountCache|WatchKeepsAccountServicesDisabled)$' .
 tools/fwprep/with-apfs.sh test ./...
 ```
@@ -118,6 +119,25 @@ key. Signature schemes v2 and v3 passed verification. Choose CPU rendering.
 
 - File `OrbitDNS.apk` (9,675,820 bytes)
 - SHA-256 `02cd9d01ab5922bb66bf408d1bef869d2946b379f7f4009531ddf47dcb72392c`
+
+### Stale resolver regression
+
+The [boot test](https://github.com/MyoWallE/iDroid/tree/cdb973b71a8e2838a865cb18fce0f1eb16c68a48)
+uses a disposable iPhone guest on ARM64 Linux. It tests the panel before
+the fault, then removes the server addresses from the guest's own DNS
+service without changing the IPv4 lease. The daemon now checks that this
+service still names its loopback resolver at each 10-second recheck.
+
+| Boot test | Panel before fault | libc before and twice after | Restored within 20 s |
+| --- | --- | --- | --- |
+| [Before](https://github.com/MyoWallE/iDroid/actions/runs/51747344403) | +++ | pass, error 8, error 8 | No |
+| [After](https://github.com/MyoWallE/iDroid/actions/runs/51747422237) | +++ | pass, pass, pass | Yes |
+
+Direct resolution and UDP returned two A records at each sample in both
+runs. This reproduces one cause of DNS failure in a controlled guest.
+It does not establish whether a particular Android phone lost this setting
+or whether Apple Account sign-in will succeed. The fault injection is
+confined to the disposable test guest and never shipped in the app.
 
 ### Earlier CPU test record
 

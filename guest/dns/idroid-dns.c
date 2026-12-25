@@ -378,11 +378,18 @@ static int publish(SCDynamicStoreRef store, const struct Lease* lease) {
   return done;
 }
 
-// Whether the store still has en0's service (it has none after configd starts again).
+// A key can survive a service refresh with an empty or stale resolver list.
+// Only our own en0 service is managed here. Keep Android's resolver policy.
 static int still_published(SCDynamicStoreRef store) {
   CFPropertyListRef dns = store_copy(store, CFSTR(SERVICE_KEY "DNS"));
   if (!dns) return 0;
+  CFArrayRef servers = CFGetTypeID(dns) == CFDictionaryGetTypeID()
+      ? CFDictionaryGetValue((CFDictionaryRef)dns, CFSTR("ServerAddresses")) : NULL;
+  int valid = servers && CFGetTypeID(servers) == CFArrayGetTypeID() &&
+              CFArrayGetCount(servers) == 1 &&
+              CFEqual(CFArrayGetValueAtIndex(servers, 0), CFSTR("127.0.0.1"));
   CFRelease(dns);
+  if (!valid) return 0;
   CFPropertyListRef ipv4 = store_copy(store, CFSTR(SERVICE_KEY "IPv4"));
   if (!ipv4) return 0;
   CFRelease(ipv4);
