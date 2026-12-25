@@ -231,6 +231,23 @@ static void necp_monitor() {
     auto result = call(B_necp_client_action, {uint64_t(fd), 16, G(kPeer), 16, G(2048), 256});
     uint32_t flags = 0;
     memcpy(&flags, gmem + 2053, 4);
+    if (result.err || result.v0 > 256) return false;
+    bool agent = false;
+    for (size_t pos = 0; pos < result.v0;) {
+      if (result.v0 - pos < 5) return false;
+      uint8_t type = gmem[2048 + pos];
+      uint32_t len;
+      memcpy(&len, gmem + 2048 + pos + 1, 4);
+      pos += 5;
+      if (len > result.v0 - pos) return false;
+      if (type == 6) {
+        if (agent || len != 20) return false;
+        agent = true;
+        memcpy(gmem + 2400, gmem + 2048 + pos + 4, 16);
+      }
+      pos += len;
+    }
+    if (agent != up) return false;
     // SATISFIED with IS_GLOBAL_INTERNET: a default route, not a local-only path.
     return !result.err && result.v0 >= 9 && gmem[2048] == 7 &&
            !!(flags & 0x20) == up && !!(flags & 0x100000) == up;
@@ -243,6 +260,21 @@ static void necp_monitor() {
   check("NECP idle monitors wake on reconnect", publish_route(true) && readable(first) && readable(second));
   check("NECP all clients get the new route", consume(first, true) && readable(first) &&
         consume(first, true) && consume(second, true) && !readable(first) && !readable(second));
+  auto copy_agent = [first](size_t size) {
+    return call(B_necp_client_action, {uint64_t(first), 8, G(2400), 16, G(2500), size});
+  };
+  check("NECP DNS agent rejects a short buffer", copy_agent(216).err == darwin::EINVAL_);
+  auto agent = copy_agent(1024);
+  uint32_t length = 0;
+  memcpy(&length, gmem + 2500 + 212, 4);
+  check("NECP en0 DNS agent points to the guest resolver",
+        !agent.err && !memcmp(gmem + 2400, gmem + 2500, 16) &&
+        !memcmp(gmem + 2516, "SystemConfig", 13) && !memcmp(gmem + 2548, "DNSAgent", 9) &&
+        length <= 1024 - 216 && std::string(P<char>(2716), length).find(
+            "<key>NameServers</key><array><string>127.0.0.1</string>") != std::string::npos);
+  gmem[2400] ^= 1;
+  check("NECP rejects an unknown DNS agent", copy_agent(1024).err == darwin::ENOENT_);
+  gmem[2400] ^= 1;
   check("NECP same route stays quiet", publish_route(true) && !readable(first) && !readable(second));
   check("NECP a new source on the same route wakes clients",
         publish_route(true, 0x0a000002) && readable(first) && readable(second));
@@ -265,6 +297,7 @@ static void necp_monitor() {
   mock_time += 15 * commpage::kFrequency;
   trap::necp_route_tick();
   check("NECP stale panel file", readable(first) && readable(second) && consume(second, false));
+  check("NECP offline DNS agent gone", copy_agent(1024).err == darwin::ENOENT_);
   trap::necp_before_fork();
   pid_t child = fork();
   trap::necp_after_fork();
