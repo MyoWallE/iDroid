@@ -23,6 +23,7 @@ jobs:
       - run: python3 tests/host/test_apple_services.py -v
       - run: python3 tests/host/test_dns_start.py -v
       - run: python3 tests/host/test_dns_bridge.py -v
+      - run: python3 tests/host/test_dns_store.py -v
       - run: tools/fwprep/with-apfs.sh test -v -run '^Test(JobRepruneOldRoot|JobMigratesAndroidAccountCache|WatchKeepsAccountServicesDisabled)$' .
       - run: tools/fwprep/with-apfs.sh test ./...
   helpers:
