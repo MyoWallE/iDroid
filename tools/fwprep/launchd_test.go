@@ -161,9 +161,10 @@ func TestDNSJob(t *testing.T) {
 // v12 intelligentroutingd and generativeexperiencesd, v13 kept the iPad's fairplayd.A2, v14
 // the App Store's daemons, v15 duetexpertd and mobileassetd, v16 the Apple Account, iCloud
 // and Find My services, v17 bookassetd, v18 the Wallet and Screen Time widgets' data
-// services, and v19 dmd (which ScreenTimeAgent connects to).
+// services, and v19 dmd (which ScreenTimeAgent connects to). v22 still removed
+// messaging, family, media and Game Center jobs from the cache.
 func TestJobRepruneOldRoot(t *testing.T) {
-	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", ""} {
+	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", "p1-2-v22\n", ""} {
 		name := strings.TrimSpace(stamp)
 		if name == "" {
 			name = "unstamped"
@@ -218,6 +219,11 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 		"com.apple.identityservicesd", "com.apple.syncdefaultsd",
 		"com.apple.findmy.findmylocated", "com.apple.icloud.findmydeviced",
 		"com.apple.icloud.searchpartyd",
+		"com.apple.imagent", "com.apple.transparencyd", "com.apple.StatusKitAgent",
+		"com.apple.sociallayerd", "com.apple.cmfsyncagent", "com.apple.telephonyutilities.callservicesd",
+		"com.apple.ind", "com.apple.devicecheckd", "com.apple.amsengagementd",
+		"com.apple.watchlistd", "com.apple.videosubscriptionsd",
+		"com.apple.gamed", "com.apple.gamepolicyd", "com.apple.familycircled", "com.apple.askpermissiond",
 		"com.apple.financed", "com.apple.ScreenTimeAgent", "com.apple.dmd", "com.apple.homed",
 		"com.apple.biomed", "com.apple.spotlight.IndexAgent",
 	}
@@ -647,6 +653,65 @@ func TestBothRestoreFilesAreWrittenTogether(t *testing.T) {
 	second, _ := os.ReadFile(filepath.Join(dir, appsRestoreFile))
 	if got, want := string(second), "uuid "+uuid+"\n1c3c03cfc 00000004\n"; got != want {
 		t.Fatalf("the second file: got %q, want %q", got, want)
+	}
+}
+
+// The old Android post-processor could restore both FairPlay jobs and leave
+// a separate completion marker. Rebuild from the original even on such roots.
+func TestJobMigratesAndroidAccountCache(t *testing.T) {
+	root := t.TempDir()
+	xpc := filepath.Join(root, "System/Library/xpc")
+	if err := os.MkdirAll(xpc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(xpc, "launchd.plist")
+	original := map[string]any{
+		"auth.plist": map[string]any{
+			"Label": "com.apple.akd", "KeepAlive": true,
+			"MachServices": map[string]any{"example.auth": true},
+		},
+		"phone.plist": map[string]any{"Label": "com.apple.fairplayd.H2"},
+		"pad.plist":   map[string]any{"Label": "com.apple.fairplayd.A2"},
+	}
+	if err := writePlist(cache+".orig", map[string]any{"LaunchDaemons": original}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePlist(cache, map[string]any{"LaunchDaemons": map[string]any{
+		"phone.plist": original["phone.plist"], "pad.plist": original["pad.plist"],
+		"old.plist": map[string]any{"Label": "org.idroid.sapd"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		".launchd.pruned":        "p1-2-v22\n",
+		".appleservices.enabled": "as-v4-sapd\n",
+	} {
+		if err := os.WriteFile(filepath.Join(xpc, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := jobCmd([]string{"-root", root}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if _, err := plist.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	jobs := doc["LaunchDaemons"].(map[string]any)
+	want := map[string]any{"Label": "com.apple.akd", "MachServices": map[string]any{"example.auth": true}}
+	if !reflect.DeepEqual(jobs["auth.plist"], want) {
+		t.Errorf("unexpected AuthKit job: %#v", jobs["auth.plist"])
+	}
+	for _, raw := range jobs {
+		job, _ := raw.(map[string]any)
+		switch job["Label"] {
+		case "com.apple.fairplayd.H2", "com.apple.fairplayd.A2", "org.idroid.sapd", "com.apple.imagent":
+			t.Errorf("unexpected restored or synthesized job: %v", job["Label"])
+		}
 	}
 }
 

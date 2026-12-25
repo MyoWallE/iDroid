@@ -50,7 +50,6 @@ final class GuestFiles {
         copyCached(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
         daemonJobs(c, root);
-        AppleServicesEnabler.ensureEnabled(root);
         shallowFramebuffer(root);
         timeZone(root, device);
         registry(c, root);
@@ -204,8 +203,12 @@ final class GuestFiles {
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))
                     .start();
-            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) p.destroy();
-            else if (p.exitValue() != 0) Log.w(TAG, "fwprep job failed (files/fwprep-job.log)");
+            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroy();
+                Log.w(TAG, "fwprep job timed out (see fwprep-job.log in the device directory)");
+            } else if (p.exitValue() != 0) {
+                Log.w(TAG, "fwprep job failed (see fwprep-job.log in the device directory)");
+            }
         } catch (IOException e) {
             Log.w(TAG, "cannot register guest daemons", e);
         } catch (InterruptedException e) {

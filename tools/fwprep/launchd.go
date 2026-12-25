@@ -14,14 +14,14 @@ import (
 
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
-// launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v22\n"
+// launchd.plist.orig on the next `fwprep job` or `fwprep data`.
+const launchdPruneVersion = "p1-2-v23-apple-services\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
 // Apple Watch/Vision companion services, always-crashing daemons, background telemetry /
 // proactive / Duet schedulers, and non-essential system services (Siri/AI,
-// cellular/telephony, iCloud/Apple ID/Store/Wallet, Find My/Health, Screen Time/MDM,
+// cellular/telephony, backup/Wallet, Health, Screen Time/MDM,
 // Continuity/AirDrop, widgets/Spotlight) that no foreground iOS app depends on.
 //
 // Daemons whose live clients retry-loop on bootstrap_look_up or break Home Screen boot
@@ -143,28 +143,15 @@ var launchdDisabledLabels = []string{
 	"com.apple.ospredictiond",
 	"com.apple.milod",
 
-	// Cellular / Telephony / FaceTime / iMessage / Voicemail.
+	// Cellular / Telephony / Voicemail.
 	"com.apple.CommCenter",
 	"com.apple.CommCenterMobileHelper",
-	"com.apple.telephonyutilities.callservicesd",
 	"com.apple.callverificationd",
 	"com.apple.voicemail.vmd",
-	"com.apple.imagent",
-	"com.apple.transparencyd",
-	"com.apple.StatusKitAgent",
-	"com.apple.sociallayerd",
-	"com.apple.cmfsyncagent",
 
-	// iCloud / Push / Apple ID / Store / TV / GameCenter / Wallet / Finance.
+	// Backup / device offers / Wallet.
 	"com.apple.backupd",
-	"com.apple.ind",
 	"com.apple.ndoagent",
-	"com.apple.devicecheckd",
-	"com.apple.amsengagementd",
-	"com.apple.watchlistd",
-	"com.apple.videosubscriptionsd",
-	"com.apple.gamed",
-	"com.apple.gamepolicyd",
 	"com.apple.passd",
 	"com.apple.seserviced",
 	"com.apple.frauddefensed",
@@ -179,8 +166,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.UsageTrackingAgent",
 	"com.apple.FamilyControlsAgent",
 	"com.apple.ManagedSettingsAgent",
-	"com.apple.familycircled",
-	"com.apple.askpermissiond",
 	"com.apple.deviceconfigurationd",
 	"com.apple.DeviceConfigurationAgent",
 	"com.apple.appmanagedfeaturesd",
@@ -217,7 +202,9 @@ var launchdDisabledLabels = []string{
 	"com.apple.assetsd.nebulad",
 }
 
-// iOS 和 iPadOS 按需启动账户相关服务，手表仍沿用原有的禁用策略。
+// Keep the firmware's account services on demand on iOS and iPadOS. This list
+// also clears stale disabled.plist entries on upgrades and keeps the same jobs
+// disabled on watchOS. Missing firmware jobs are never synthesized.
 var accountServiceLabels = []string{
 	"com.apple.cloudd",
 	"com.apple.apsd",
@@ -233,6 +220,27 @@ var accountServiceLabels = []string{
 	"com.apple.findmy.findmylocated",
 	"com.apple.icloud.findmydeviced",
 	"com.apple.icloud.searchpartyd",
+
+	// Messaging, calling and contact keys. Leave cellular and voicemail jobs off.
+	"com.apple.imagent",
+	"com.apple.transparencyd",
+	"com.apple.StatusKitAgent",
+	"com.apple.sociallayerd",
+	"com.apple.cmfsyncagent",
+	"com.apple.telephonyutilities.callservicesd",
+
+	// Store, media subscriptions and Game Center.
+	"com.apple.ind",
+	"com.apple.devicecheckd",
+	"com.apple.amsengagementd",
+	"com.apple.watchlistd",
+	"com.apple.videosubscriptionsd",
+	"com.apple.gamed",
+	"com.apple.gamepolicyd",
+
+	// Family Sharing and Ask to Buy.
+	"com.apple.familycircled",
+	"com.apple.askpermissiond",
 }
 
 // Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them
