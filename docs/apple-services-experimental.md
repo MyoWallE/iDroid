@@ -7,7 +7,7 @@ establish that an Apple Account works in a particular guest.
 ## Boot behaviour
 
 `GuestFiles` runs `fwprep job` before each boot. The APK must include
-`libfwprep.so`. The Go tool rebuilds a v22 cache from `launchd.plist.orig`
+`libfwprep.so`. The Go tool upgrades a v22 cache to v23 using `launchd.plist.orig`
 and removes stale account overrides in `disabled.plist`. Preserve the original
 cache. If it was lost after pruning, prepare a fresh test root from firmware.
 
@@ -29,6 +29,8 @@ prerequisites. The Python tests use synthetic data and a simulated adb command.
 
 ```sh
 python3 tests/host/test_apple_services.py -v
+python3 tests/host/test_dns_start.py -v
+python3 tests/host/test_dns_bridge.py -v
 tools/fwprep/with-apfs.sh test -run '^Test(JobRepruneOldRoot|JobMigratesAndroidAccountCache|WatchKeepsAccountServicesDisabled)$' .
 tools/fwprep/with-apfs.sh test ./...
 ```
@@ -67,11 +69,12 @@ tools/fwprep/with-apfs.sh test ./...
 
 ## Verification build
 
-The verification branch builds a CPU-only test app named Orbit Lab. It has its
-own application ID and storage. To inspect that installation specifically, use
+The verification branch builds a CPU-only test app named Orbit DNS. The test
+package has separate storage from Orbit Lab. Leave the previous installation
+intact and prepare firmware in the new app. To inspect it specifically, use
 
 ```sh
-python3 scripts/check-apple-services.py --adb phone --package dev.mwalle.orbit --group account
+python3 scripts/check-apple-services.py --adb phone --package dev.mwalle.orbitdns --group account
 ```
 
 The firmware check prepares the repository's iPhone image on a temporary ARM64
@@ -86,7 +89,37 @@ A verification prompt, a network response or a local registration report
 alone cannot establish that Apple accepted a sign-in. An account listing
 also does not establish hardware attestation or access to every service.
 
-### Test record for the CPU build
+### Checking DNS on Android
+
+After the guest boots, wait at least 20 seconds and run Network Diagnostics
+from the Android panel on the same network used for the previous test.
+Record the en0 IPv4, DNS and HTTPS results. Repeat once after another
+10 seconds if DNS fails. No account input is needed. The DNS probe uses
+libc getaddrinfo for example.com. HTTPS uses URLSession, which can resolve
+using a separate DNS-SD path. Neither check connects to an Apple sign-in
+endpoint.
+
+The guest retries a failed UDP listener every 10 seconds while keeping
+the DNS-SD listener alive. The kernel consumes alias data in Android's
+resolver replies and provides Network.framework with the en0 resolver
+configuration via NECP. This describes the configured resolver, not
+whether it has answered a query. The diagnostic checks are unchanged.
+
+The [ARM64 host run](https://github.com/MyoWallE/iDroid/actions/runs/51742791197/job/159957802817)
+passed the route and DNS agent tests, including route loss, unknown agent
+IDs and undersized buffers. The startup test simulates a busy port. The
+stream parser test uses local socket pairs. These do not exercise an
+Android handset or an Apple Account.
+
+The [Orbit DNS test build](https://github.com/MyoWallE/iDroid/actions/runs/51742791191)
+uses commit `95dc22d66f92c95eb8e7e26d56dc06161759388b` on
+`ci/apple-services-verification`. The APK is debug-signed with an ephemeral
+key. Signature schemes v2 and v3 passed verification. Choose CPU rendering.
+
+- File `OrbitDNS.apk` (9,675,820 bytes)
+- SHA-256 `02cd9d01ab5922bb66bf408d1bef869d2946b379f7f4009531ddf47dcb72392c`
+
+### Earlier CPU test record
 
 The [Orbit Lab build](https://github.com/MyoWallE/iDroid/actions/runs/51706579883)
 used commit `ef8a065aba069259cc4d0f58d5cd7ca50264c8ad` on

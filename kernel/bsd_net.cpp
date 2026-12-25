@@ -3295,9 +3295,27 @@ Sys necp_open() {
   return Sys::ok(static_cast<uint64_t>(fd));
 }
 
+// Fixed RFC 4122 UUID for en0's SystemConfig/DNSAgent resolver config netagent.
+constexpr uint8_t kDnsAgentUuid[16] = {
+    0x69, 0x64, 0x72, 0x6f, 0x69, 0x64, 0x44, 0x4e,
+    0x93, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x00, 0x01,
+};
+
+// Match the resolver en0 publishes through configd in guest/dns/idroid-dns.c.
+// idroid-dns uses the Android network's resolver, including Private DNS.
+constexpr char kDnsAgentPlist[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    "<plist version=\"1.0\"><dict>"
+    "<key>Class</key><integer>0</integer>"
+    "<key>Protocol</key><integer>0</integer>"
+    "<key>InterfaceName</key><string>en0</string>"
+    "<key>NameServers</key><array><string>127.0.0.1</string></array>"
+    "</dict></plist>";
+
 // A client's result in XNU's order (necp_update_client_result): its flags, its id, the
-// policy result, then, with a route, the interface it routes through, the effective MTU and
-// that interface again, as its generation and index. TLVs have a one-byte type and a 32-bit length.
+// policy result, then, with a route, the interface it routes through, the effective MTU,
+// en0's DNS config netagent, and that interface again, as its generation and index.
+// TLVs have a one-byte type and a 32-bit length.
 size_t necp_result(const uint8_t* id, bool up, uint8_t* out) {
   size_t n = 0;
   auto put = [&](uint8_t type, const void* value, uint32_t length) {
@@ -3313,12 +3331,19 @@ size_t necp_result(const uint8_t* id, bool up, uint8_t* out) {
   if (up) {
     put32(5, kInterfaceIndex);  // INTERFACE_INDEX
     put32(10, 1500);            // EFFECTIVE_MTU
+    struct {
+      uint32_t generation;
+      uint8_t uuid[16];
+    } agent{1, {}};
+    static_assert(sizeof(agent) == 20);
+    memcpy(agent.uuid, kDnsAgentUuid, sizeof kDnsAgentUuid);
+    put(6, &agent, sizeof agent);                             // NECP_CLIENT_RESULT_NETAGENT
     const uint32_t iface[2] = {1, kInterfaceIndex};  // INTERFACE: generation, index
     put(8, iface, sizeof iface);
   }
   return n;
 }
-constexpr size_t kNecpResultMax = 3 * 5 + 16 + 4 + 4 + 3 * 5 + 4 + 4 + 8;
+constexpr size_t kNecpResultMax = 3 * 5 + 16 + 4 + 4 + 4 * 5 + 4 + 4 + 20 + 8;
 
 Sys necp_action(const uint64_t* a) {
   const int fd = static_cast<int>(a[0]);
@@ -3330,6 +3355,41 @@ Sys necp_action(const uint64_t* a) {
   size_t size = a[5];
   if (a[3] && !vm::range_in_guest(a[2], a[3])) return Sys::fail(d::EFAULT_);
   if (size && !vm::range_in_guest(a[4], size)) return Sys::fail(d::EFAULT_);
+  if (a[1] == 8) {  // COPY_AGENT (struct netagent, XNU bsd/net/network_agent.h)
+    struct NetAgentHeader {
+      uint8_t uuid[16];
+      char domain[32];
+      char type[32];
+      char desc[128];
+      uint32_t flags;
+      uint32_t data_size;
+    };
+    static_assert(sizeof(NetAgentHeader) == 216);
+    if (!a[2] || a[3] != 16 || !a[4] || !size) return Sys::fail(d::EINVAL_);
+    uint8_t req_uuid[16] = {};
+    if (!copy_in(req_uuid, a[2], sizeof req_uuid)) return Sys::fail(d::EFAULT_);
+    auto& state = *owner->state;
+    if (!state.nclients || g_route_source < 0) refresh_route();
+    bool up = false;
+    {
+      shm::Hold hold(state.lock);
+      up = state.up;
+    }
+    if (!up || memcmp(req_uuid, kDnsAgentUuid, sizeof kDnsAgentUuid) != 0) return Sys::fail(d::ENOENT_);
+    constexpr size_t data_len = sizeof kDnsAgentPlist - 1;
+    const size_t total = sizeof(NetAgentHeader) + data_len;
+    if (size < total) return Sys::fail(d::EINVAL_);
+    NetAgentHeader hdr{};
+    memcpy(hdr.uuid, kDnsAgentUuid, sizeof kDnsAgentUuid);
+    snprintf(hdr.domain, sizeof hdr.domain, "SystemConfig");
+    snprintf(hdr.type, sizeof hdr.type, "DNSAgent");
+    snprintf(hdr.desc, sizeof hdr.desc, "DNS Agent");
+    hdr.flags = 0x3u;  // NETAGENT_FLAG_REGISTERED | NETAGENT_FLAG_ACTIVE
+    hdr.data_size = static_cast<uint32_t>(data_len);
+    if (!copy_out(a[4], &hdr, sizeof hdr) || !copy_out(a[4] + sizeof hdr, kDnsAgentPlist, data_len))
+      return Sys::fail(d::EFAULT_);
+    return Sys::ok();
+  }
   if (a[1] == 9) {  // COPY_INTERFACE
     // struct necp_interface_details (XNU bsd/net/necp.h): the name is IFXNAMSIZ (24) bytes.
     // type is the functional type (IFRTYPE_FUNCTIONAL_*: 1 loopback, 3 Wi-Fi).
@@ -3834,6 +3894,59 @@ void net_lo_closed(int port) {
   if (port >= 0 && lo_name(static_cast<uint32_t>(port), &un, &len, dir) && lo_stale(un, len)) unlink(un.sun_path);
 }
 
+// Parse a connected Android dnsproxyd stream after sending a getaddrinfo query.
+// Presence, flags, family, type, protocol, address length, and canon_len are big-endian;
+// the sockaddr payload itself is native. Drains ai_canonname and non-IPv4 records cleanly.
+static bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* stage,
+                                   size_t stage_cap, size_t* out_len) {
+  char query[320];
+  int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", static_cast<int>(name_len), name) + 1;
+  if (n <= 0 || static_cast<size_t>(n) > sizeof query) return false;
+  auto recv_exact = [&](void* dst_buf, size_t want) -> bool {
+    auto* p = static_cast<uint8_t*>(dst_buf);
+    size_t got = 0;
+    while (got < want) {
+      ssize_t r = recv(fd, p + got, want - got, 0);
+      if (r < 0 && errno == EINTR) continue;
+      if (r <= 0) return false;
+      got += static_cast<size_t>(r);
+    }
+    return true;
+  };
+  auto discard_exact = [&](size_t want) -> bool {
+    uint8_t scratch[128];
+    while (want > 0) {
+      size_t chunk = std::min(want, sizeof scratch);
+      if (!recv_exact(scratch, chunk)) return false;
+      want -= chunk;
+    }
+    return true;
+  };
+  char status[4];
+  if (send(fd, query, n, MSG_NOSIGNAL) != n || !recv_exact(status, 4) || memcmp(status, "222", 4) != 0)
+    return false;
+  uint32_t present = 0;
+  while (stage_cap - *out_len >= 4 && recv_exact(&present, sizeof present) && present) {
+    uint32_t header[5] = {};
+    if (!recv_exact(header, sizeof header)) break;
+    uint32_t addr_len = ntohl(header[4]);
+    if (addr_len > 1024) break;
+    sockaddr_storage sa{};
+    size_t copy_n = std::min<size_t>(addr_len, sizeof sa);
+    if (copy_n && !recv_exact(&sa, copy_n)) break;
+    if (addr_len > copy_n && !discard_exact(addr_len - copy_n)) break;
+    uint32_t canon_be = 0;
+    if (!recv_exact(&canon_be, sizeof canon_be)) break;
+    uint32_t canon_len = ntohl(canon_be);
+    if (canon_len > 1024 || (canon_len && !discard_exact(canon_len))) break;
+    if (addr_len >= sizeof(sockaddr_in) && sa.ss_family == AF_INET) {
+      memcpy(stage + *out_len, &reinterpret_cast<const sockaddr_in*>(&sa)->sin_addr, 4);
+      *out_len += 4;
+    }
+  }
+  return true;
+}
+
 // The static NDK resolver cannot query this phone's DNS. Use Android's resolver
 // socket for AF_INET / SOCK_STREAM results, with the app's default network,
 // falling back to /etc/resolv.conf UDP DNS queries on standard Linux hosts.
@@ -3856,27 +3969,11 @@ Sys resolve4(const uint64_t* a) {
   setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
   sockaddr_un server{AF_UNIX, "/dev/socket/dnsproxyd"};
-  char query[320];
-  int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", int(a[5]), name) + 1;
-  char status[4];
-  bool used_android_dns = false;
-  if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0) {
-    used_android_dns = true;
-    if (send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
-        !memcmp(status, "222", 4)) {
-      // Presence, flags, family, type, protocol and address length are big-endian.
-      // The sockaddr itself is native. No canonical name was requested.
-      uint32_t present;
-      struct Result { uint32_t header[5]; sockaddr_in addr; uint32_t canon_len; } result;
-      static_assert(sizeof(Result) == 40);
-      while (*len + 4 <= cap && recv(fd, &present, sizeof present, MSG_WAITALL) == sizeof present && present &&
-             recv(fd, &result, sizeof result, MSG_WAITALL) == sizeof result &&
-             ntohl(result.header[4]) == sizeof(sockaddr_in) &&
-             result.addr.sin_family == AF_INET && !result.canon_len) {
-        memcpy(gp<uint8_t>(a[2]) + *len, &result.addr.sin_addr, 4);
-        *len += 4;
-      }
-    }
+  bool used_android_dns = connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0;
+  if (used_android_dns) {
+    size_t received = 0;
+    query_dnsproxyd_stream(fd, name, a[5], gp<uint8_t>(a[2]), cap, &received);
+    *len = received;
   }
   close(fd);
   // Only an unreachable resolver socket falls back: a connected dnsproxyd that
