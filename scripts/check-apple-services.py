@@ -71,7 +71,7 @@ def main():
     source.add_argument("--root", type=Path, help="prepared iOS or iPadOS root")
     source.add_argument("--adb", choices=("phone", "pad"), help="installed debug APK")
     parser.add_argument("--group", choices=GROUPS, help="limit the report to one group")
-    parser.add_argument("--package", choices=("dev.idroid.panel", "dev.mwalle.orbit"),
+    parser.add_argument("--package", choices=("dev.idroid.panel", "dev.mwalle.orbit", "dev.mwalle.orbitsmoke"),
                         help="select the installed adb app explicitly (default dev.idroid.panel)")
     args = parser.parse_args()
     if args.package and not args.adb:

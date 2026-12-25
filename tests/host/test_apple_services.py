@@ -77,7 +77,8 @@ esac
         adb.chmod(0o700)
         for device, prefix, extra in (("phone", "files/root", []), ("pad", "files/pad/root", []),
                                       ("phone", "files/root", ["--package", "dev.mwalle.orbit"]),
-                                      ("pad", "files/pad/root", ["--package", "dev.mwalle.orbit"])):
+                                      ("pad", "files/pad/root", ["--package", "dev.mwalle.orbit"]),
+                                      ("phone", "files/root", ["--package", "dev.mwalle.orbitsmoke"])):
             env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                        PREFIX=prefix, DATA=str(self.root), PACKAGE=extra[-1] if extra else "dev.idroid.panel")
             result = subprocess.run([sys.executable, str(CHECK), "--adb", device, "--group", "account", *extra],
