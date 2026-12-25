@@ -27,7 +27,7 @@ def read_dict(args, path):
     if args.adb:
         root = "files/pad/root" if args.adb == "pad" else "files/root"
         data = subprocess.run(
-            ["adb", "exec-out", "run-as", "dev.idroid.panel", "cat", root + "/" + path],
+            ["adb", "exec-out", "run-as", args.package, "cat", root + "/" + path],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=30,
         ).stdout
     else:
@@ -71,7 +71,12 @@ def main():
     source.add_argument("--root", type=Path, help="prepared iOS or iPadOS root")
     source.add_argument("--adb", choices=("phone", "pad"), help="installed debug APK")
     parser.add_argument("--group", choices=GROUPS, help="limit the report to one group")
+    parser.add_argument("--package", choices=("dev.idroid.panel", "dev.mwalle.orbit"),
+                        help="select the installed adb app explicitly (default dev.idroid.panel)")
     args = parser.parse_args()
+    if args.package and not args.adb:
+        parser.error("--package requires --adb")
+    args.package = args.package or "dev.idroid.panel"
     try:
         original = jobs(read_dict(args, CACHE + ".orig"))
         current = jobs(read_dict(args, CACHE))

@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# One offline inspection of the same guest image used by test.yml. No account
+# input, no sign-in requests, no firmware files in caches or artifacts.
+name: Inspect guest Apple Account services
+on:
+  push:
+    branches: [apple-services-experimental]
+    paths: ['.github/workflows/guest-account-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the ARM64 kernel
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$ANDROID_NDK" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          fi
+          scripts/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest-kernel
+          path: build/android/ikernel
+          retention-days: 1
+          if-no-files-found: error
+  firmware:
+    needs: kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      IPSW_URL: https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest-kernel
+          path: build/android
+      - name: Test checker and build host tools
+        run: |
+          python3 tests/host/test_apple_services.py -v
+          scripts/build-fwprep.sh host
+          chmod 755 build/android/ikernel
+      - name: Prepare the iPhone guest in temporary storage
+        run: |
+          set -eo pipefail
+          d=$(mktemp -d "$RUNNER_TEMP/guest.XXXXXXXX")
+          echo "GUEST_DIR=$d" >> "$GITHUB_ENV"
+          df -h "$d"
+          test "$(df --output=avail -BG "$d" | tail -1 | tr -dc 0-9)" -ge 40
+          curl --fail --location --proto '=https' --retry 2 --silent --show-error -o "$d/fw.ipsw" "$IPSW_URL"
+          build/host/fwprep install -local-ipsw -firmware "$d/firmware" -root "$d/root" \
+            -ikernel "$PWD/build/android/ikernel" < "$d/fw.ipsw" > "$d/install.log"
+          rm "$d/fw.ipsw"
+      - name: Inspect original, prepared and second-boot launchd state
+        run: |
+          set -eo pipefail
+          root="$GUEST_DIR/root"
+          build/host/fwprep job -root "$root"
+          sha256sum "$root/System/Library/xpc/launchd.plist"{,.orig} \
+            "$root/private/var/db/com.apple.xpc.launchd/disabled.plist" > "$GUEST_DIR/before"
+          build/host/fwprep job -root "$root"
+          sha256sum --check --status "$GUEST_DIR/before"
+          python3 scripts/check-apple-services.py --root "$root" || test "$?" = 1
+          python3 scripts/check-apple-services.py --root "$root" --group account
+          python3 scripts/check-apple-services.py --root "$root" --group push
+          python3 scripts/check-apple-services.py --root "$root" --group icloud

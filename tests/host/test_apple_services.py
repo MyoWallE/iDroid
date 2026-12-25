@@ -68,17 +68,19 @@ class ServiceCheck(unittest.TestCase):
         adb = self.root / "adb"
         adb.write_text("""#!/bin/sh
 set -eu
-test "$1 $2 $3 $4" = "exec-out run-as dev.idroid.panel cat"
+test "$1 $2 $3 $4" = "exec-out run-as $PACKAGE cat"
 case "$5" in
     "$PREFIX"/*) cat "$DATA/${5#"$PREFIX"/}" ;;
     *) exit 1 ;;
 esac
 """)
         adb.chmod(0o700)
-        for device, prefix in (("phone", "files/root"), ("pad", "files/pad/root")):
+        for device, prefix, extra in (("phone", "files/root", []), ("pad", "files/pad/root", []),
+                                      ("phone", "files/root", ["--package", "dev.mwalle.orbit"]),
+                                      ("pad", "files/pad/root", ["--package", "dev.mwalle.orbit"])):
             env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-                       PREFIX=prefix, DATA=str(self.root))
-            result = subprocess.run([sys.executable, str(CHECK), "--adb", device, "--group", "account"],
+                       PREFIX=prefix, DATA=str(self.root), PACKAGE=extra[-1] if extra else "dev.idroid.panel")
+            result = subprocess.run([sys.executable, str(CHECK), "--adb", device, "--group", "account", *extra],
                                     capture_output=True, text=True, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.count("registered"), 7)

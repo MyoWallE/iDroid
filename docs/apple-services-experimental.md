@@ -64,3 +64,24 @@ tools/fwprep/with-apfs.sh test ./...
    the build, guest version and any public error code. Keep raw logs, account
    identifiers and firmware files out of reports. No device identity,
    attestation, authentication or DRM behaviour is implemented by this change.
+
+## Verification build
+
+The verification branch builds a CPU-only test app named Orbit Lab. It has its
+own application ID and storage. To inspect that installation specifically, use
+
+```sh
+python3 scripts/check-apple-services.py --adb phone --package dev.mwalle.orbit --group account
+```
+
+The firmware check prepares the repository's iPhone image on a temporary ARM64
+runner, checks two runs of `fwprep job` for changes, and reports registration.
+It has no account input. Never provide credentials, verification codes or a
+signed-in root to CI.
+
+A completed account page in the guest should be corroborated independently
+in [Apple's device list](https://support.apple.com/ko-kr/102649). Check the
+list before testing to avoid mistaking a previous device for a new one.
+A verification prompt, a network response or a local registration report
+alone cannot establish that Apple accepted a sign-in. An account listing
+also does not establish hardware attestation or access to every service.
