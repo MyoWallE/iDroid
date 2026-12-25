@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: DNS guest regression
+on:
+  push:
+    branches: [diagnostics/dns-tdd]
+permissions:
+  contents: read
+jobs:
+  helpers:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build iOS resolver and mobile probe
+        run: |
+          if [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
+            export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          scripts/build-dns.sh
+          xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall tests/guest/dns_path.c -o build/guest-dns/dns-path
+          codesign -f -s - build/guest-dns/dns-path
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dns-helpers
+          path: |
+            build/guest-dns/idroid-dns
+            build/guest-dns/dns-path
+          retention-days: 1
+          if-no-files-found: error
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the ARM64 kernel
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$ANDROID_NDK" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          fi
+          scripts/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest-kernel
+          path: build/android/ikernel
+          retention-days: 1
+          if-no-files-found: error
+  firmware:
+    needs: [kernel, helpers]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      IPSW_URL: https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest-kernel
+          path: build/android
+      - uses: actions/download-artifact@v8
+        with:
+          name: dns-helpers
+          path: build/guest-dns
+      - name: Test checker and build host tools
+        run: |
+          python3 tests/host/test_apple_services.py -v
+          scripts/build-fwprep.sh host
+          chmod 755 build/android/ikernel
+      - name: Prepare the iPhone guest in temporary storage
+        run: |
+          set -eo pipefail
+          d=$(mktemp -d "$RUNNER_TEMP/guest.XXXXXXXX")
+          echo "GUEST_DIR=$d" >> "$GITHUB_ENV"
+          df -h "$d"
+          test "$(df --output=avail -BG "$d" | tail -1 | tr -dc 0-9)" -ge 40
+          curl --fail --location --proto '=https' --retry 2 --silent --show-error -o "$d/fw.ipsw" "$IPSW_URL"
+          build/host/fwprep install -local-ipsw -firmware "$d/firmware" -root "$d/root" \
+            -ikernel "$PWD/build/android/ikernel" < "$d/fw.ipsw" > "$d/install.log"
+          rm "$d/fw.ipsw"
+      - name: Check the same DNS lookup as the panel inside a booted guest
+        run: |
+          root="$GUEST_DIR/root"
+          install -m 755 build/guest-dns/idroid-dns "$root/usr/libexec/idroid-dns"
+          install -D -m 755 build/guest-dns/dns-path "$root/usr/local/bin/dns-path"
+          build/host/fwprep job -root "$root"
+          python3 scripts/check-dns-guest.py
