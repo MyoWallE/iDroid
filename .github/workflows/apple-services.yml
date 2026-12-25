@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Guest account checks and test APK
+on:
+  push:
+    branches: [ci/apple-services-verification]
+permissions:
+  contents: read
+concurrency:
+  group: apple-services-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - run: python3 tests/host/test_apple_services.py -v
+      - run: tools/fwprep/with-apfs.sh test -v -run '^Test(JobRepruneOldRoot|JobMigratesAndroidAccountCache|WatchKeepsAccountServicesDisabled)$' .
+      - run: tools/fwprep/with-apfs.sh test ./...
+  helpers:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare guest components
+        run: |
+          xcrun --sdk iphoneos --show-sdk-version
+          scripts/build-dns.sh
+          scripts/build-installer.sh
+          scripts/build-audio.sh
+          scripts/build-location.sh
+          scripts/build-camera.sh
+          tar -C build -cf helpers.tar guest-dns guest-installer guest-audio guest-audio-mac guest-location camera
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest-components
+          path: helpers.tar
+          retention-days: 1
+          if-no-files-found: error
+  apk:
+    runs-on: ubuntu-24.04
+    needs: [helpers, checks]
+    timeout-minutes: 40
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest-components
+      - name: Build isolated CPU test app
+        run: |
+          mkdir -p build
+          tar -C build -xf helpers.tar
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$ANDROID_NDK" ]; then "$sdk" "ndk;$NDK_VERSION"; fi
+          if [ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ] && [ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]; then
+            "$sdk" "platforms;android-37.0" || "$sdk" "platforms;android-37"
+          fi
+          scripts/build.sh
+          python3 scripts/prepare-test-apk.py
+          scripts/build-apk.sh
+          mkdir -p out
+          cp build/apk/idroid.apk out/OrbitLab.apk
+          bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$bt/apksigner" verify --verbose out/OrbitLab.apk
+          "$bt/aapt2" dump badging out/OrbitLab.apk > build/badging.txt
+          grep -F "package: name='dev.mwalle.orbit'" build/badging.txt
+          for f in lib/arm64-v8a/libfwprep.so lib/arm64-v8a/libikernel.so assets/daemons/idroid-dns assets/daemons/idroid-installd; do
+            unzip -p out/OrbitLab.apk "$f" > build/part
+            test -s build/part
+          done
+          (cd out && sha256sum OrbitLab.apk | tee OrbitLab.apk.sha256)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OrbitLab-test-apk
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
